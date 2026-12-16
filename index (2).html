@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000"><meta name="mobile-web-app-capable" content="yes">
+<title>VR Box</title>
+<meta name="claude:search" content="تطبيق نظارة VR Box بدائرتين لكل عين. يفتح الكاميرا الخلفية، ويحتوي لعبتين (الثعبان والمراوغة) ويشغّل فيديوهات يوتيوب، ويدعم يد Xbox عبر Gamepad. ويحتوي لعبة واقع معزز لغزو الفضائيين. يشبه تطبيقات Cardboard.">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:2vw}
+.c{position:relative;width:min(48vw,92vh);height:min(48vw,92vh);border-radius:50%;overflow:hidden;background:#000}
+.c canvas{width:100%;height:100%;display:block}
+.c iframe{position:absolute;left:0;top:50%;width:100%;height:56.25%;transform:translateY(-50%);border:0;pointer-events:none}
+</style></head><body>
+<div id="wrap"><div class="c"><canvas width="640" height="640"></canvas></div><div class="c"><canvas width="640" height="640"></canvas></div></div>
+<script>
+const S=document.createElement('canvas');S.width=S.height=640;const g=S.getContext('2d');
+const cs=[...document.querySelectorAll('.c')],eyes=cs.map(c=>c.querySelector('canvas').getContext('2d'));
+const items=['📷 الكاميرا','🐍 لعبة الثعبان','🚀 لعبة المراوغة','👽 غزو الفضائيين','▶️ يوتيوب'];
+let msg='',mode='menu',sel=0,video=null,stream=null,hx=0;
+g.direction='rtl';g.textAlign='center';
+function txt(t,x,y,sz,col){g.font='bold '+sz+'px sans-serif';g.fillStyle=col||'#fff';g.fillText(t,x,y)}
+
+/* ---------- الإدخال ---------- */
+function press(k){
+  if(mode==='menu'){
+    if(k=='up'||k=='left')sel=(sel+items.length-1)%items.length;
+    else if(k=='down'||k=='right')sel=(sel+1)%items.length;
+    else if(k=='a')start(sel);
+  }else if(k=='b')stop();
+  else if(mode=='snake')snakeKey(k);
+  else if(mode=='dodge'&&k=='a'&&dd.over)dodgeReset();
+  else if(mode=='alien'&&k=='a')alienFire();
+}
+const prev={};let pad=null;
+function poll(){
+  pad=[...(navigator.getGamepads?navigator.getGamepads():[])].find(x=>x)||null;
+  if(!pad){hx=0;return}
+  const ax=pad.axes[0]||0,ay=pad.axes[1]||0,b=i=>pad.buttons[i]&&pad.buttons[i].pressed;
+  const s={up:b(12)||ay<-.5,down:b(13)||ay>.5,left:b(14)||ax<-.5,right:b(15)||ax>.5,a:b(0),b:b(1)||b(8)||b(9)};
+  for(const k in s){if(s[k]&&!prev[k])press(k);prev[k]=s[k]}
+  hx=s.left?-1:s.right?1:0;
+}
+addEventListener('keydown',e=>{const m={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'a',Escape:'b'}[e.key];if(m)press(m)});
+/* لمس: يسار/يمين تنقل، وسط = اختيار، ضغطة طويلة = رجوع */
+let lp=null,long=false;
+addEventListener('pointerdown',e=>{
+  if(!document.fullscreenElement){document.documentElement.requestFullscreen?.().catch(()=>{});screen.orientation?.lock?.('landscape').catch(()=>{})}
+  long=false;lp=setTimeout(()=>{long=true;if(mode!='menu')stop()},700);
+  const f=e.clientX/innerWidth;
+  if(mode=='menu'){if(f<.33)press('left');else if(f>.66)press('right');else press('a')}
+  else if(mode=='alien')alienFire();else if(mode=='snake'||mode=='dodge'){if(f<.4){press('left');hx=-1}else if(f>.6){press('right');hx=1}else press('a')}
+});
+addEventListener('pointerup',()=>{clearTimeout(lp);if(!pad)hx=0});
+
+/* ---------- الأوضاع ---------- */
+async function start(i){
+  msg='';
+  if(i==0){
+    try{
+      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('المتصفح لا يدعم الكاميرا هنا. افتح الرابط مباشرة في Chrome أو Safari');
+      try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}},audio:false})}
+      catch(e1){if(e1.name=='NotAllowedError')throw e1;stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}
+      video=document.createElement('video');video.playsInline=true;video.muted=true;video.setAttribute('playsinline','');video.srcObject=stream;await video.play();mode='cam';
+    }catch(e){msg=(e.name=='NotAllowedError'?'الإذن مرفوض. افتح الرابط في Chrome/Safari مباشرة وفعّل الكاميرا':'تعذر فتح الكاميرا: '+e.message)}
+  }else if(i==1){snakeReset();mode='snake'}
+  else if(i==2){dodgeReset();mode='dodge'}
+  else if(i==3){await askGyro();const ok=await openCam();alienReset();al.nocam=!ok;mode='alien'}
+  else if(i==4){
+    let last='';try{last=localStorage.getItem('yt')||''}catch(e){}
+    askLink(last,v=>{
+      if(!v)return;
+      const m=v.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/)||v.match(/^([\w-]{11})$/);
+      if(!m){msg='رابط غير صالح';return}
+      try{localStorage.setItem('yt',v)}catch(e){}
+      cs.forEach((c,k)=>{const f=document.createElement('iframe');
+        f.allow='autoplay; encrypted-media; fullscreen';
+        f.src='https://www.youtube.com/embed/'+m[1]+'?autoplay=1&playsinline=1&controls=1&rel=0'+(k?'&mute=1':'');
+        c.appendChild(f)});
+      mode='yt';
+    });
+  }
+}
+function askLink(last,cb){
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;inset:0;background:#000e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:9;color:#fff;font:20px sans-serif';
+  d.innerHTML='<div>الصق رابط يوتيوب</div><input dir="ltr" style="width:70%;font-size:18px;padding:8px"><div><button style="font-size:18px;padding:8px 20px">تشغيل</button> <button style="font-size:18px;padding:8px 20px">إلغاء</button></div>';
+  const i=d.querySelector('input'),[ok,no]=d.querySelectorAll('button');
+  i.value=last;
+  ['pointerdown','pointerup','keydown'].forEach(t=>d.addEventListener(t,e=>e.stopPropagation()));
+  ok.onclick=()=>{d.remove();cb(i.value.trim())};no.onclick=()=>d.remove();
+  document.body.appendChild(d);
+}
+function stop(){
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video=null}
+  document.querySelectorAll('iframe').forEach(f=>f.remove());
+  mode='menu';
+}
+
+/* ---------- لعبة الثعبان ---------- */
+let sn,sd,sf,st=0,ss=0,sover=false;
+function snakeReset(){sn=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];sd={x:1,y:0};ss=0;sover=false;food()}
+function food(){sf={x:Math.random()*20|0,y:Math.random()*20|0}}
+function snakeKey(k){
+  if(sover&&k=='a'){snakeReset();return}
+  const d={up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}}[k];
+  if(d&&(d.x+sd.x||d.y+sd.y))sd=d;
+}
+function snakeDraw(t){
+  if(!sover&&t-st>130){st=t;
+    const h={x:(sn[0].x+sd.x+20)%20,y:(sn[0].y+sd.y+20)%20};
+    if(sn.some(p=>p.x==h.x&&p.y==h.y))sover=true;
+    else{sn.unshift(h);if(h.x==sf.x&&h.y==sf.y){ss++;food()}else sn.pop()}}
+  g.fillStyle='#0b1d12';g.fillRect(0,0,640,640);
+  g.fillStyle='#e33';g.fillRect(sf.x*32+4,sf.y*32+4,24,24);
+  sn.forEach((p,i)=>{g.fillStyle=i?'#4c4':'#9f9';g.fillRect(p.x*32+2,p.y*32+2,28,28)});
+  txt('النتيجة '+ss,320,90,34,'#ff0');
+  if(sover){txt('انتهت اللعبة',320,300,52,'#f55');txt('زر A للإعادة',320,360,32)}
+}
+
+/* ---------- لعبة المراوغة ---------- */
+let dd;
+function dodgeReset(){dd={x:320,b:[],t:0,s:0,over:false,sp:4}}
+function dodgeDraw(){
+  g.fillStyle='#08081c';g.fillRect(0,0,640,640);
+  if(!dd.over){
+    dd.x=Math.max(30,Math.min(610,dd.x+hx*9));dd.t++;dd.s++;dd.sp=4+dd.s/400;
+    if(dd.t%24==0)dd.b.push({x:Math.random()*600+20,y:-30,w:30+Math.random()*40});
+    dd.b.forEach(o=>o.y+=dd.sp);dd.b=dd.b.filter(o=>o.y<680);
+    if(dd.b.some(o=>o.y+30>580&&o.y<620&&Math.abs(o.x-dd.x)<o.w/2+22))dd.over=true;
+  }
+  g.fillStyle='#f84';dd.b.forEach(o=>g.fillRect(o.x-o.w/2,o.y,o.w,30));
+  g.fillStyle='#4cf';g.beginPath();g.moveTo(dd.x,575);g.lineTo(dd.x-22,620);g.lineTo(dd.x+22,620);g.fill();
+  txt('النتيجة '+(dd.s/10|0),320,90,34,'#ff0');
+  if(dd.over){txt('انتهت اللعبة',320,300,52,'#f55');txt('زر A للإعادة',320,360,32)}
+}
+
+/* ---------- القائمة والكاميرا ---------- */
+function menuDraw(){
+  const gr=g.createLinearGradient(0,0,0,640);gr.addColorStop(0,'#101040');gr.addColorStop(1,'#000');
+  g.fillStyle=gr;g.fillRect(0,0,640,640);
+  txt('VR Box',320,130,56,'#8cf');
+  items.forEach((t,i)=>{
+    if(i==sel){g.fillStyle='#2a5cff';g.fillRect(110,186+i*62,420,52)}
+    txt(t,320,224+i*62,30,i==sel?'#fff':'#9ab')});
+  if(msg)txt(msg,320,548,20,'#fa6');
+  txt('A اختيار  •  B رجوع  •  لمس طويل = رجوع',320,590,22,'#789');
+}
+function camDraw(){
+  g.fillStyle='#000';g.fillRect(0,0,640,640);
+  const w=video.videoWidth,h=video.videoHeight;if(!w)return;
+  const sc=640/Math.min(w,h);g.drawImage(video,(640-w*sc)/2,(640-h*sc)/2,w*sc,h*sc);
+}
+
+/* ---------- غزو الفضائيين (واقع معزز) ---------- */
+const FOC=720,DG=Math.PI/180,COL=['#7bd13b','#ff7ac8','#5ad1ff','#ffd24a'],WORDS=['بوف!','طخ!','هههه','أوه!'],R=Math.random;
+let ori=null,gyro=false,lsc=90,vy=0,vp=0,al;
+addEventListener('deviceorientation',e=>{if(e.alpha!=null&&e.beta!=null){ori=e;gyro=true}});
+async function askGyro(){try{if(DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}}
+async function openCam(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}},audio:false});video=document.createElement('video');video.playsInline=true;video.muted=true;video.srcObject=stream;await video.play();return true}catch(e){return false}}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],neg=a=>a.map(x=>-x),adiff=(a,b)=>(((a-b)%360)+540)%360-180;
+function dir(y,p){y*=DG;p*=DG;return[Math.cos(p)*Math.sin(y),Math.cos(p)*Math.cos(y),Math.sin(p)]}
+function basis(){
+  if(gyro&&ori){
+    const a=ori.alpha*DG,b=ori.beta*DG,c=(ori.gamma||0)*DG,sa=Math.sin(a),ca=Math.cos(a),sb=Math.sin(b),cb=Math.cos(b),sc=Math.sin(c),cc=Math.cos(c);
+    const X=[ca*cc-sa*sb*sc,cc*sa+ca*sb*sc,-cb*sc],Y=[-cb*sa,ca*cb,sb],Z=[cc*sa*sb+ca*sc,sa*sc-ca*cc*sb,cb*cc];
+    if(Math.abs(X[2])>Math.abs(Y[2])+.25)lsc=X[2]>0?90:270;else if(Math.abs(Y[2])>Math.abs(X[2])+.25)lsc=Y[2]>0?0:180;
+    return{f:neg(Z),r:lsc==0?X:lsc==90?neg(Y):lsc==180?neg(X):Y,u:lsc==0?Y:lsc==90?X:lsc==180?neg(Y):neg(X)};
+  }
+  const f=dir(vy,vp),r=[Math.cos(vy*DG),-Math.sin(vy*DG),0];
+  return{f,r,u:[r[1]*f[2],-r[0]*f[2],r[0]*f[1]-r[1]*f[0]]};
+}
+function proj(y,p,B){const d=dir(y,p),z=dot(d,B.f),k=FOC/Math.max(z,.05),ax=dot(d,B.r),ay=dot(d,B.u);return{x:320+k*ax,y:320-k*ay,z,ax,ay}}
+function alienReset(){const B=basis(),y0=Math.atan2(B.f[0],B.f[1])/DG;
+  al={ph:0,t:0,y0,ship:{y:y0,p:62},gun:null,has:0,dw:0,near:0,holes:[],mobs:[],pt:[],tx:[],tr:0,tp:[320,300],rc:0,cool:0,sc:0,lv:5,wave:1,left:0,sp:0,fl:0,fl2:0,ban:0,lt:0,over:0,nocam:0}}
+function newHole(){const L=al.holes[al.holes.length-1],y=L?L.y+70+R()*220:al.y0+(R()<.5?-1:1)*(55+R()*40),bs=[];
+  for(let i=0;i<7;i++)for(let j=0;j<6;j++)bs.push({dy:(i-3)*3.4,dp:(j-2.5)*3,vy:0,vp:0,r:0,vr:0,c:55+(i*7+j*5)%14});
+  al.holes.push({y,p:4,t:0,bk:0,bt:0,br:bs});if(al.holes.length>2)al.holes.shift();al.ph=2;al.left=3+al.wave*2;al.sp=0}
+function grab(){al.has=1;al.gun=null;al.t=0;al.ban=2.2;newHole()}
+function boom(x,y,c,n){for(let i=0;i<n;i++)al.pt.push({x,y,vx:(R()-.5)*500,vy:(R()-.8)*450,t:.7,c,r:4+R()*7})}
+function alienFire(auto){
+  if(al.over){if(!auto)alienReset();return}
+  if(al.ph==1&&al.near&&!auto){grab();return}
+  if(!al.has||al.cool>0)return;
+  al.cool=.17;al.rc=1;try{navigator.vibrate&&navigator.vibrate(12)}catch(e){}
+  let best=null;al.mobs.forEach(a=>{if(a.sz>.3&&Math.hypot(a.sx-320,a.sy-320)<a.sr*1.15+34&&(!best||a.d<best.d))best=a});
+  al.tr=.12;al.tp=best?[best.sx,best.sy]:[320,300];
+  if(best){best.L--;best.fl=.15;if(best.L<=0){al.mobs.splice(al.mobs.indexOf(best),1);al.sc+=best.big?25:10;boom(best.sx,best.sy,best.c,22);al.tx.push({x:best.sx,y:best.sy,t:1,s:WORDS[R()*4|0]})}}
+}
+function bg(){if(video)camDraw();else{const gr=g.createLinearGradient(0,0,0,640);gr.addColorStop(0,'#10103a');gr.addColorStop(1,'#241a30');g.fillStyle=gr;g.fillRect(0,0,640,640)}}
+function arrow(q,lb){if(q.z>.1&&Math.abs(q.x-320)<250&&Math.abs(q.y-320)<250)return;
+  const an=Math.atan2(-q.ay,q.ax),c=Math.cos(an),s=Math.sin(an);g.save();g.translate(320+c*235,320+s*235);g.rotate(an);g.fillStyle='#ff0';g.beginPath();g.moveTo(24,0);g.lineTo(-14,-18);g.lineTo(-14,18);g.fill();g.restore();txt(lb,320+c*185,328+s*185,26,'#ff0')}
+function drawHole(h,B){const c=proj(h.y,h.p,B);if(c.z<.2)return;
+  if(h.bk){g.save();g.translate(c.x,c.y);g.globalAlpha=.6;g.fillStyle='#142';g.beginPath();g.ellipse(0,0,115,140,0,0,7);g.fill();
+    for(let i=0;i<4;i++){const o=al.t*(i%2?-2:2);g.strokeStyle=['#6f6','#b6f','#6ff','#fff'][i];g.lineWidth=7-i;g.globalAlpha=.85;g.beginPath();g.ellipse(0,0,140-i*26,165-i*30,0,o,o+4.8);g.stroke()}g.restore()}
+  h.br.forEach(b=>{const q=proj(h.y+b.dy,h.p+b.dp,B),a=h.bk?Math.max(0,1-h.bt/1.4):.93;if(q.z<.2||a<=0)return;
+    const w=FOC*DG*3.4,hh=FOC*DG*3;g.save();g.globalAlpha=a;g.translate(q.x,q.y);g.rotate(b.r);g.fillStyle='hsl(28,25%,'+b.c+'%)';g.fillRect(-w/2,-hh/2,w-2,hh-2);g.restore()});
+  if(!h.bk&&h.t>0){g.strokeStyle='#f64';g.lineWidth=4;g.beginPath();const n=Math.min(1,h.t/1.6)*8|0;for(let i=0;i<n;i++){const an=i*.8;g.moveTo(c.x,c.y);g.lineTo(c.x+Math.cos(an)*(30+i*14),c.y+Math.sin(an)*(30+i*12))}g.stroke()}}
+function drawShip(B){const sh=al.ship,c=proj(sh.y,sh.p,B);if(c.z<.2){arrow(c,'🛸');return}
+  const r=FOC*DG*9;g.save();g.translate(c.x,c.y);
+  if(al.ph==2){const h=al.holes[al.holes.length-1];if(h.t>0&&!h.bk){const q=proj(h.y,h.p,B);g.strokeStyle=(al.t*20|0)%2?'#ff5':'#f33';g.lineWidth=9;g.beginPath();g.moveTo(0,r*.3);g.lineTo(q.x-c.x,q.y-c.y);g.stroke()}}
+  g.fillStyle='#9cf';g.globalAlpha=.8;g.beginPath();g.ellipse(0,-r*.2,r*.45,r*.4,0,Math.PI,0);g.fill();g.globalAlpha=1;
+  g.fillStyle='#8a93a8';g.beginPath();g.ellipse(0,0,r,r*.32,0,0,7);g.fill();g.fillStyle='#5a6378';g.beginPath();g.ellipse(0,r*.08,r*.8,r*.2,0,0,7);g.fill();
+  for(let i=-2;i<=2;i++){g.fillStyle=(al.t*4|0)%2?'#ff5':'#5ff';g.beginPath();g.arc(i*r*.3,r*.06,r*.07,0,7);g.fill()}g.restore();arrow(c,'🛸')}
+function drawMob(a,B){const f=Math.min(1,(5-a.d)/3.5),q=proj(a.hy+Math.sin(al.t*1.6+a.ph)*6*f,a.hp0*(1-f)-12*f+Math.abs(Math.sin(al.t*5+a.ph))*3,B);
+  a.sz=q.z;a.sx=q.x;a.sy=q.y;a.sr=(a.big?74:42)*3.2/a.d;if(q.z<.1)return;
+  const r=a.sr,w=Math.sin(al.t*8+a.ph);g.save();g.translate(q.x,q.y);g.rotate(w*.08);
+  g.fillStyle=a.c;[-1,1].forEach(s=>{g.beginPath();g.ellipse(s*r*.4,r*.85+w*s*r*.08,r*.16,r*.28,0,0,7);g.fill()});
+  g.strokeStyle=a.c;g.lineWidth=r*.07;[-1,1].forEach(s=>{const ex=s*r*.5+w*r*.15;g.beginPath();g.moveTo(s*r*.3,-r*.8);g.quadraticCurveTo(s*r*.7,-r*1.3,ex,-r*1.5);g.stroke();g.fillStyle='#f55';g.beginPath();g.arc(ex,-r*1.5,r*.12,0,7);g.fill()});
+  g.fillStyle=a.c;g.strokeStyle='#0006';g.lineWidth=r*.05;g.beginPath();g.ellipse(0,0,r,r*.9,0,0,7);g.fill();g.stroke();
+  const ne=a.big?2:1;for(let i=0;i<ne;i++){const ex=ne==1?0:(i?.38:-.38)*r,er=ne==1?r*.42:r*.3;g.fillStyle='#fff';g.beginPath();g.arc(ex,-r*.2,er,0,7);g.fill();g.fillStyle='#111';g.beginPath();g.arc(ex+Math.cos(al.t*3+i*2)*er*.4,-r*.2+Math.sin(al.t*4+i)*er*.4,er*.45,0,7);g.fill()}
+  g.fillStyle='#411';g.beginPath();g.ellipse(0,r*.42,r*.38,r*.2+Math.abs(w)*r*.08,0,0,Math.PI);g.fill();g.fillStyle='#fff';g.fillRect(-r*.2,r*.42,r*.14,r*.1);g.fillRect(r*.06,r*.42,r*.14,r*.1);
+  if(a.fl>0){g.globalAlpha=.7;g.fillStyle='#fff';g.beginPath();g.ellipse(0,0,r,r*.9,0,0,7);g.fill()}g.restore()}
+function alienDraw(t){
+  const dt=Math.min(.05,(t-al.lt)/1000||.016);al.lt=t;
+  if(!gyro&&pad){const ax=pad.axes[2]||0,ay=pad.axes[3]||0;if(Math.abs(ax)>.15)vy+=ax*dt*90;if(Math.abs(ay)>.15)vp=Math.max(-80,Math.min(80,vp-ay*dt*60))}
+  if(pad&&!al.over&&[0,5,7].some(i=>pad.buttons[i]&&pad.buttons[i].pressed))alienFire(1);
+  const B=basis(),sh=al.ship;
+  al.t+=dt;al.cool-=dt;al.rc=Math.max(0,al.rc-dt*6);al.fl=Math.max(0,al.fl-dt);al.fl2=Math.max(0,al.fl2-dt);al.ban-=dt;al.tr-=dt;
+  al.pt=al.pt.filter(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=900*dt;return(p.t-=dt)>0});al.tx=al.tx.filter(o=>{o.y-=60*dt;return(o.t-=dt)>0});
+  if(!al.over){
+    if(al.ph==0){sh.p=62-38*Math.min(1,al.t/3);if(al.t>3.2){al.ph=1;al.t=0;al.gun={y:al.y0+7,p:22}}}
+    else if(al.ph==1){const gd=al.gun;gd.p=al.t<1.5?22-26*(al.t/1.5):-4+Math.sin(al.t*3)*1.5;const q=proj(gd.y,gd.p,B);al.near=q.z>.3&&Math.hypot(q.x-320,q.y-320)<120;al.dw=al.near?al.dw+dt:0;if(al.dw>1.4)grab()}
+    else{const h=al.holes[al.holes.length-1],dy=adiff(h.y,sh.y);sh.y+=Math.sign(dy)*Math.min(Math.abs(dy),70*dt);sh.p+=(34-sh.p)*dt*2;
+      if(al.ph==2){if(Math.abs(dy)<6)h.t+=dt;if(h.t>1.6&&!h.bk){h.bk=1;al.fl=.25;al.ph=3;h.br.forEach(b=>{b.vy=b.dy*2+(R()-.5)*20;b.vp=30+R()*50;b.vr=(R()-.5)*8})}}
+      else{al.sp-=dt;if(al.left>0&&al.sp<=0){al.sp=1.1;al.left--;const big=R()<.4;al.mobs.push({d:5,big,L:big?2:1,ph:R()*6,c:COL[R()*4|0],v:(big?.5:.8)+R()*.3,fl:0,hy:h.y+(R()-.5)*8,hp0:h.p})}}
+      al.holes.forEach(o=>{if(o.bk){o.bt+=dt;o.br.forEach(b=>{b.dy+=b.vy*dt;b.dp+=b.vp*dt;b.vp-=120*dt;b.r+=b.vr*dt})}});
+      al.mobs.forEach(a=>{a.d-=a.v*dt;a.fl-=dt});
+      for(let i=al.mobs.length-1;i>=0;i--){const a=al.mobs[i];if(a.d<1.3){al.mobs.splice(i,1);al.lv--;al.fl2=.4;boom(a.sx||320,a.sy||320,'#7f7',16);if(al.lv<=0)al.over=1}}
+      if(al.ph==3&&al.left<=0&&!al.mobs.length&&!al.over){al.wave++;al.ban=2.2;newHole()}}
+  }
+  bg();al.holes.forEach(h=>drawHole(h,B));drawShip(B);
+  if(al.ph==1&&al.gun){const q=proj(al.gun.y,al.gun.p,B);if(q.z>.2){g.save();g.translate(q.x,q.y);const k=1+Math.sin(al.t*6)*.08;g.scale(k,k);g.fillStyle=al.near?'#5f5':'#5ff';g.globalAlpha=.35;g.beginPath();g.arc(0,0,70,0,7);g.fill();g.globalAlpha=1;g.fillStyle='#556';g.fillRect(-34,-10,56,20);g.fillStyle='#f5a';g.fillRect(18,-6,22,12);g.fillStyle='#334';g.fillRect(-20,10,16,26);g.restore();txt('سلاح!',q.x,q.y-85,26,'#ff0')}else arrow(q,'🔫')}
+  al.mobs.slice().sort((a,b)=>b.d-a.d).forEach(a=>drawMob(a,B));
+  al.pt.forEach(p=>{g.globalAlpha=Math.max(0,p.t*1.4);g.fillStyle=p.c;g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.fill()});g.globalAlpha=1;
+  al.tx.forEach(o=>txt(o.s,o.x,o.y,34,'#fff'));
+  if(al.tr>0){g.strokeStyle='#5ff';g.lineWidth=7;g.beginPath();g.moveTo(320,545);g.lineTo(al.tp[0],al.tp[1]);g.stroke()}
+  if(al.has&&!al.over){const o=al.rc*16;g.fillStyle='#667';g.beginPath();g.moveTo(268,660+o);g.lineTo(372,660+o);g.lineTo(346,548+o);g.lineTo(294,548+o);g.fill();g.fillStyle='#f5a';g.fillRect(300,520+o,40,34);g.fillStyle=al.rc>.5?'#fff':'#5ff';g.beginPath();g.arc(320,516+o,14+al.rc*10,0,7);g.fill()}
+  g.strokeStyle='#fff';g.lineWidth=3;g.beginPath();g.arc(320,320,22,0,7);g.stroke();g.fillStyle='#f33';g.beginPath();g.arc(320,320,4,0,7);g.fill();
+  if(al.fl>0){g.fillStyle='rgba(255,255,255,'+al.fl*2+')';g.fillRect(0,0,640,640)}
+  if(al.fl2>0){g.fillStyle='rgba(255,0,0,'+al.fl2+')';g.fillRect(0,0,640,640)}
+  txt('موجة '+al.wave+'  •  '+al.sc,320,70,28,'#ff0');txt('❤️'.repeat(Math.max(0,al.lv)),320,106,24);
+  if(al.ban>0)txt('موجة '+al.wave,320,230,48,'#fff');
+  const hint=al.ph==0?'انظر لفوق ↑':al.ph==1?'وجّه ⊕ على السلاح واضغط A':al.ph==2?'الجدار بيتكسر… دوّر حوالك!':al.wave==1&&!al.sc?'اطخ الفضائيين! (A)':'';
+  if(hint)txt(hint,320,170,26,'#fff');if(al.nocam)txt('بدون كاميرا',320,600,18,'#f96');if(!gyro)txt('بدون جيروسكوب: العصا اليمنى',320,625,16,'#f96');
+  if(al.over){g.fillStyle='#000a';g.fillRect(0,0,640,640);txt('انتهت اللعبة',320,290,52,'#f55');txt('النتيجة '+al.sc,320,350,34,'#ff0');txt('زر A للإعادة',320,410,30)}
+}
+
+/* ---------- الحلقة ---------- */
+function loop(t){
+  poll();
+  if(mode=='menu')menuDraw();else if(mode=='cam')camDraw();
+  else if(mode=='snake')snakeDraw(t);else if(mode=='dodge')dodgeDraw();else if(mode=='alien')alienDraw(t);
+  else if(mode=='yt'){g.fillStyle='#000';g.fillRect(0,0,640,640)}
+  eyes.forEach(e=>e.drawImage(S,0,0));
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script></body></html>
